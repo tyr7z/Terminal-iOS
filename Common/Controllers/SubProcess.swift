@@ -73,12 +73,58 @@ class SubProcess {
 		#else
 		// TODO: Temporary workaround for XinaA15
 		if loginIsShell {
-			return "/var/jb/bin/zsh"
+			return jbPath("/bin/zsh")
 		}
-		return ["/var/jb/usr/bin/login", "/usr/bin/login"]
-			.first { (try? URL(fileURLWithPath: $0).checkResourceIsReachable()) == true } ?? "/usr/bin/login"
+		return [jbPath("/usr/bin/login"), "/usr/bin/login"]
+			.first { isReachable($0) } ?? "/usr/bin/login"
 		#endif
 	}()
+
+	/// The jailbreak's root: /var/jb on rootless, a random path on roothide.
+	private static let jbroot: String = {
+		#if ROOTHIDE
+		// roothide's libroothide is loaded into every process it launches, and its jbroot() gives the
+		// real path. Without it, work it out from where the app is: <jbroot>/Applications/Terminal.app.
+		typealias JBRootFunction = @convention(c) (UnsafePointer<CChar>) -> UnsafePointer<CChar>?
+		if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "jbroot"),
+			 let root = unsafeBitCast(symbol, to: JBRootFunction.self)("/") {
+			let path = String(cString: root)
+			if !path.isEmpty {
+				return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+			}
+		}
+		return Bundle.main.bundleURL.resolvingSymlinksInPath()
+			.deletingLastPathComponent()
+			.deletingLastPathComponent()
+			.path
+		#else
+		return "/var/jb"
+		#endif
+	}()
+
+	/// Turns a path inside the jailbreak, such as /usr/bin/zsh or /var/jb/usr/bin/zsh, into its real
+	/// path. A path that already exists is left alone.
+	private static func jbPath(_ path: String) -> String {
+		if path.hasPrefix(jbroot + "/") {
+			return path
+		}
+		#if ROOTHIDE
+		if isReachable(path) {
+			return path
+		}
+		var relative = path
+		if relative.hasPrefix("/var/jb/") {
+			relative.removeFirst("/var/jb".count)
+		}
+		return jbroot + relative
+		#else
+		return path.hasPrefix("/var/jb/") ? path : jbroot + path
+		#endif
+	}
+
+	private static func isReachable(_ path: String) -> Bool {
+		(try? URL(fileURLWithPath: path).checkResourceIsReachable()) == true
+	}
 
 	private static var loginArgv: [String] {
 		#if targetEnvironment(simulator)
@@ -119,13 +165,40 @@ class SubProcess {
 					result != nil,
 					pwd.pw_dir != nil,
 					pwd.pw_shell != nil else {
+			#if ROOTHIDE
+			return jbrootPasswd
+			#else
 			return nil
+			#endif
 		}
 		return (homeDirectory: String(cString: pwd.pw_dir), shell: String(cString: pwd.pw_shell))
 	}
 
+	#if ROOTHIDE
+	/// libiosexec looks for passwd under /var/jb, which roothide doesn't have, so read the jailbreak's
+	/// own copy. Its lines are name:password:uid:gid:gecos:home:shell.
+	private static var jbrootPasswd: (homeDirectory: String, shell: String)? {
+		guard let contents = try? String(contentsOfFile: jbroot + "/etc/passwd", encoding: .utf8) else {
+			return nil
+		}
+		let uid = String(getuid())
+		for line in contents.split(separator: "\n") where !line.hasPrefix("#") {
+			let fields = line.split(separator: ":", omittingEmptySubsequences: false)
+			if fields.count >= 7 && fields[2] == uid {
+				return (homeDirectory: String(fields[5]), shell: String(fields[6]))
+			}
+		}
+		return nil
+	}
+	#endif
+
 	private static var shell: String {
-		userPasswd?.shell ?? "/bin/bash"
+		let shell = userPasswd?.shell ?? "/bin/bash"
+		#if ROOTHIDE
+		return jbPath(shell)
+		#else
+		return shell
+		#endif
 	}
 
 	private static var homeDirectory: String {

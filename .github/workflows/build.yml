@@ -48,10 +48,22 @@ jobs:
       - name: Build
         run: gmake package ROOTLESS=1 FINALPACKAGE=1
 
+      - name: Build for roothide
+        run: |
+          gmake clean
+          rm -rf .theos/_
+          gmake package ROOTHIDE=1 FINALPACKAGE=1
+
       - uses: actions/upload-artifact@v4
         with:
           name: Terminal-${{ steps.version.outputs.version }}
-          path: packages/*.deb
+          path: packages/*_iphoneos-arm64.deb
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Terminal-${{ steps.version.outputs.version }}-roothide
+          path: packages/*_iphoneos-arm64e.deb
           if-no-files-found: error
 
       - name: Release
@@ -60,7 +72,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          deb=$(ls packages/*.deb)
+          deb=$(ls packages/*_iphoneos-arm64.deb)
           {
             awk -v v="$VERSION" '$0 == "## " v {on=1; next} /^## /{on=0} on' CHANGELOG.md
             echo

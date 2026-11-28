@@ -1,7 +1,13 @@
 export TARGET = iphone:latest:14.0
 export ARCHS = arm64
 
-ifeq ($(ROOTLESS),1)
+ifeq ($(ROOTHIDE),1)
+	# roothide installs packages into its own randomly placed root, so nothing gets a prefix, and the
+	# app finds that root when it runs.
+	export DEB_ARCH = iphoneos-arm64e
+	export INSTALL_PREFIX =
+	export SWIFT_CONDITIONS = ROOTHIDE
+else ifeq ($(ROOTLESS),1)
 	export DEB_ARCH = iphoneos-arm64
 	export INSTALL_PREFIX = /var/jb
 else
@@ -23,6 +29,9 @@ NewTerm_XCODEFLAGS = INSTALL_PREFIX=$(INSTALL_PREFIX) \
 	MARKETING_VERSION='$(call control_field,Version)' \
 	DEB_PACKAGE_NAME='$(call control_field,Name)' \
 	DEB_PACKAGE_ID='$(call control_field,Package)'
+ifneq ($(SWIFT_CONDITIONS),)
+NewTerm_XCODEFLAGS += SWIFT_ACTIVE_COMPILATION_CONDITIONS='$$(inherited) $(SWIFT_CONDITIONS)'
+endif
 NewTerm_CODESIGN_FLAGS = -SApp/entitlements.plist
 NewTerm_INSTALL_PATH = $(INSTALL_PREFIX)/Applications
 
